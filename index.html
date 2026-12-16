@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TextShow</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent; /* transparent for OBS browser source */
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vmin;
+    box-sizing: border-box;
+  }
+  #text {
+    color: #fff;
+    text-align: center;
+    line-height: 1.1;
+    font-size: 12vmin;
+    word-break: break-word;
+    max-width: 100%;
+    text-shadow: 0 0.04em 0.12em rgba(0,0,0,.6);
+  }
+  /* Set to "block" while testing to see connection state */
+  #status {
+    display: none;
+    position: fixed; left: 8px; bottom: 6px;
+    font: 12px/1 system-ui, sans-serif; color: #aaa;
+  }
+  body.debug #status { display: block; }
+  body.debug { background: #1b1b1f; }
+</style>
+</head>
+<body>
+<div id="text">Hello!</div>
+<div id="status">connecting…</div>
+
+<script>
+/* ---------- Settings ---------- */
+const CHANNEL        = "bogchat";        // twitch.tv/bogchat
+const TEXT_SETTER    = "twitchyshapes";  // the only user who can use !text
+const REFRESH_ANYONE = true;             // true: anyone can !refresh. false: only TEXT_SETTER
+const DEFAULT_TEXT   = "Hello!";
+
+const FONTS = [
+  "Pacifico", "Bangers", "Creepster", "Press Start 2P", "Lobster", "Permanent Marker",
+  "Righteous", "Orbitron", "Special Elite", "Fredoka One", "Monoton", "Rubik Mono One",
+  "Shadows Into Light", "Caveat", "Abril Fatface", "Bungee", "Chewy", "Cinzel",
+  "Comfortaa", "Satisfy", "Staatliches", "Silkscreen", "Faster One", "Gloria Hallelujah",
+  "Audiowide", "Amatic SC", "Rock Salt", "VT323", "Unica One", "Yeseva One"
+];
+
+/* ---------- Random font on every load ---------- */
+const font = FONTS[Math.floor(Math.random() * FONTS.length)];
+const link = document.createElement("link");
+link.rel = "stylesheet";
+link.href = "https://fonts.googleapis.com/css2?family=" +
+            encodeURIComponent(font).replace(/%20/g, "+") + "&display=swap";
+document.head.appendChild(link);
+
+const textEl = document.getElementById("text");
+const statusEl = document.getElementById("status");
+textEl.style.fontFamily = `"${font}", system-ui, sans-serif`;
+
+if (location.hash === "#debug") document.body.classList.add("debug");
+const setStatus = s => statusEl.textContent = `${s} · font: ${font}`;
+
+/* ---------- Text (remembered across refreshes) ---------- */
+function loadText() {
+  try { return localStorage.getItem("textshow:text") || DEFAULT_TEXT; }
+  catch (e) { return DEFAULT_TEXT; }
+}
+function showText(t) {
+  textEl.textContent = t;
+  try { localStorage.setItem("textshow:text", t); } catch (e) {}
+}
+showText(loadText());
+
+/* ---------- Twitch chat (anonymous, read-only) ---------- */
+let ws, retry = 1000;
+
+function connect() {
+  setStatus("connecting…");
+  ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+
+  ws.onopen = () => {
+    ws.send("PASS SCHMOOPIIE");
+    ws.send("NICK justinfan" + Math.floor(10000 + Math.random() * 89999));
+    ws.send("JOIN #" + CHANNEL);
+  };
+
+  ws.onmessage = ev => {
+    ev.data.split("\r\n").filter(Boolean).forEach(handleLine);
+  };
+
+  ws.onclose = () => {
+    setStatus("disconnected, retrying…");
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 15000);
+  };
+  ws.onerror = () => ws.close();
+}
+
+function handleLine(line) {
+  if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); return; }
+  if (line.includes(" JOIN #")) { retry = 1000; setStatus("connected to #" + CHANNEL); return; }
+
+  // :user!user@user.tmi.twitch.tv PRIVMSG #channel :message
+  const m = line.match(/^:([^!]+)![^ ]+ PRIVMSG #[^ ]+ :(.*)$/);
+  if (!m) return;
+  const user = m[1].toLowerCase();
+  const msg  = m[2].trim();
+  const isSetter = user === TEXT_SETTER.toLowerCase();
+
+  if (isSetter && /^!text(\s|$)/i.test(msg)) {
+    const t = msg.replace(/^!text\s*/i, "").trim();
+    if (t) showText(t);
+  } else if (/^!refresh\s*$/i.test(msg) && (REFRESH_ANYONE || isSetter)) {
+    location.reload(); // new random font
+  }
+}
+
+connect();
+</script>
+</body>
+</html>

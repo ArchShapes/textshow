@@ -1,132 +1,90 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<title>TextShow</title>
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zuyo_07 viewers</title>
 <style>
-  html, body {
-    margin: 0;
-    height: 100%;
-    background: transparent; /* transparent for OBS browser source */
-    overflow: hidden;
+  :root {
+    --bg: #12101a;
+    --ink: #f3effa;
+    --muted: #9b93b3;
+    --live: #ff4d6d;
+    --off: #5c5670;
   }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  html, body { background: transparent; }
   body {
+    color: var(--ink);
+    text-shadow: 0 2px 8px rgba(0, 0, 0, .55);
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 4vmin;
-    box-sizing: border-box;
   }
-  #text {
-    color: #fff;
-    text-align: center;
-    line-height: 1.1;
-    font-size: 12vmin;
-    word-break: break-word;
-    max-width: 100%;
-    text-shadow: 0 0.04em 0.12em rgba(0,0,0,.6);
+  .card { text-align: center; padding: 24px; }
+  .count {
+    font-size: clamp(72px, 24vw, 220px);
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
   }
-  /* Set to "block" while testing to see connection state */
-  #status {
-    display: none;
-    position: fixed; left: 8px; bottom: 6px;
-    font: 12px/1 system-ui, sans-serif; color: #aaa;
+  .status {
+    margin-top: 12px;
+    font-size: clamp(16px, 3vw, 24px);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
   }
-  body.debug #status { display: block; }
-  body.debug { background: #1b1b1f; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--off); }
+  .live .dot { background: var(--live); animation: pulse 1.6s ease-in-out infinite; }
+  .live .count { color: var(--ink); }
+  .offline .count { color: var(--off); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .live .dot { animation: none; } }
 </style>
 </head>
 <body>
-<div id="text">Hello!</div>
-<div id="status">connecting…</div>
+  <main class="card offline" id="card">
+    <div class="count" id="count">--</div>
+    <div class="status"><span class="dot"></span><span id="label">Checking zuyo_07...</span></div>
+  </main>
 
 <script>
-/* ---------- Settings ---------- */
-const CHANNEL        = "bogchat";        // twitch.tv/bogchat
-const TEXT_SETTER    = "twitchyshapes";  // the only user who can use !text
-const REFRESH_ANYONE = true;             // true: anyone can !refresh. false: only TEXT_SETTER
-const DEFAULT_TEXT   = "Hello!";
+  const CHANNEL = "zuyo_07";
+  const REFRESH_MS = 30000; // update every 30 seconds
 
-const FONTS = [
-  "Pacifico", "Bangers", "Creepster", "Press Start 2P", "Lobster", "Permanent Marker",
-  "Righteous", "Orbitron", "Special Elite", "Fredoka One", "Monoton", "Rubik Mono One",
-  "Shadows Into Light", "Caveat", "Abril Fatface", "Bungee", "Chewy", "Cinzel",
-  "Comfortaa", "Satisfy", "Staatliches", "Silkscreen", "Faster One", "Gloria Hallelujah",
-  "Audiowide", "Amatic SC", "Rock Salt", "VT323", "Unica One", "Yeseva One"
-];
+  const card = document.getElementById("card");
+  const countEl = document.getElementById("count");
+  const labelEl = document.getElementById("label");
 
-/* ---------- Random font on every load ---------- */
-const font = FONTS[Math.floor(Math.random() * FONTS.length)];
-const link = document.createElement("link");
-link.rel = "stylesheet";
-link.href = "https://fonts.googleapis.com/css2?family=" +
-            encodeURIComponent(font).replace(/%20/g, "+") + "&display=swap";
-document.head.appendChild(link);
+  async function update() {
+    try {
+      const res = await fetch("https://decapi.me/twitch/viewercount/" + CHANNEL, { cache: "no-store" });
+      const text = (await res.text()).trim();
+      const n = parseInt(text, 10);
 
-const textEl = document.getElementById("text");
-const statusEl = document.getElementById("status");
-textEl.style.fontFamily = `"${font}", system-ui, sans-serif`;
-
-if (location.hash === "#debug") document.body.classList.add("debug");
-const setStatus = s => statusEl.textContent = `${s} · font: ${font}`;
-
-/* ---------- Text (remembered across refreshes) ---------- */
-function loadText() {
-  try { return localStorage.getItem("textshow:text") || DEFAULT_TEXT; }
-  catch (e) { return DEFAULT_TEXT; }
-}
-function showText(t) {
-  textEl.textContent = t;
-  try { localStorage.setItem("textshow:text", t); } catch (e) {}
-}
-showText(loadText());
-
-/* ---------- Twitch chat (anonymous, read-only) ---------- */
-let ws, retry = 1000;
-
-function connect() {
-  setStatus("connecting…");
-  ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
-
-  ws.onopen = () => {
-    ws.send("PASS SCHMOOPIIE");
-    ws.send("NICK justinfan" + Math.floor(10000 + Math.random() * 89999));
-    ws.send("JOIN #" + CHANNEL);
-  };
-
-  ws.onmessage = ev => {
-    ev.data.split("\r\n").filter(Boolean).forEach(handleLine);
-  };
-
-  ws.onclose = () => {
-    setStatus("disconnected, retrying…");
-    setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 15000);
-  };
-  ws.onerror = () => ws.close();
-}
-
-function handleLine(line) {
-  if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); return; }
-  if (line.includes(" JOIN #")) { retry = 1000; setStatus("connected to #" + CHANNEL); return; }
-
-  // :user!user@user.tmi.twitch.tv PRIVMSG #channel :message
-  const m = line.match(/^:([^!]+)![^ ]+ PRIVMSG #[^ ]+ :(.*)$/);
-  if (!m) return;
-  const user = m[1].toLowerCase();
-  const msg  = m[2].trim();
-  const isSetter = user === TEXT_SETTER.toLowerCase();
-
-  if (isSetter && /^!text(\s|$)/i.test(msg)) {
-    const t = msg.replace(/^!text\s*/i, "").trim();
-    if (t) showText(t);
-  } else if (/^!refresh\s*$/i.test(msg) && (REFRESH_ANYONE || isSetter)) {
-    location.reload(); // new random font
+      if (/^\d+$/.test(text)) {
+        card.className = "card live";
+        countEl.textContent = n.toLocaleString("en-US");
+        labelEl.textContent = n === 1 ? "viewer watching " + CHANNEL : "viewers watching " + CHANNEL;
+      } else {
+        card.className = "card offline";
+        countEl.textContent = "0";
+        labelEl.textContent = CHANNEL + " is offline";
+      }
+    } catch (e) {
+      card.className = "card offline";
+      countEl.textContent = "--";
+      labelEl.textContent = "Can't reach the viewer count. Retrying...";
+    }
   }
-}
 
-connect();
+  update();
+  setInterval(update, REFRESH_MS);
 </script>
 </body>
 </html>

@@ -1,60 +1,133 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>zuyo_07 viewers</title>
+<title>zuyo_07</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700&display=swap" rel="stylesheet">
 <style>
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; background: transparent; }
+  html, body { height: 100%; margin: 0; }
   body {
+    background: #0E0B14;
+    color: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #fff;
-    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+    font-family: "Outfit", "Segoe UI", system-ui, sans-serif;
   }
-  .row {
+  body.transparent { background: transparent; }
+
+  .widget {
     display: flex;
     align-items: center;
-    gap: .25em;
-    font-size: clamp(48px, 16vw, 160px);
-    font-weight: 800;
-    line-height: 1;
+    gap: 0.28em;
+    font-size: 100px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .logo { width: 1em; height: 1em; flex: none; fill: #9146FF; display: block; }
+
+  .count {
+    display: flex;
+    height: 1em;
+    line-height: 1em;
+    overflow: hidden;
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 2px 8px rgba(0, 0, 0, .6);
+    position: relative;
+    top: -2px;
   }
-  svg {
-    width: .8em;
-    height: .8em;
-    fill: #fff;
-    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .6));
-  }
+  .cell { position: relative; width: 0.62em; height: 1em; overflow: hidden; }
+  .cell.sep { width: 0.3em; }
+  .cell span { position: absolute; inset: 0 0 auto 0; text-align: center; height: 1em; line-height: 1em; }
+
+  @media (max-width: 600px) { .widget { font-size: 56px; } }
 </style>
 </head>
 <body>
-  <div class="row">
-    <svg viewBox="0 0 24 24" aria-label="Twitch"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>
-    <span id="count">0</span>
-  </div>
+<div class="widget">
+  <svg class="logo" viewBox="0 0 24 24" role="img" aria-label="Twitch">
+    <path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/>
+  </svg>
+  <div class="count" id="count"></div>
+</div>
 
 <script>
-  const CHANNEL = "zuyo_07";
-  const REFRESH_MS = 30000;
-  const countEl = document.getElementById("count");
+const CHANNEL = "zuyo_07";
+const REFRESH_MS = 2000;
 
-  async function update() {
-    try {
-      const res = await fetch("https://decapi.me/twitch/viewercount/" + CHANNEL, { cache: "no-store" });
-      const text = (await res.text()).trim();
-      countEl.textContent = /^\d+$/.test(text) ? Number(text).toLocaleString("en-US") : "0";
-    } catch (e) {
-      /* keep the last shown number */
-    }
+if (location.search.includes("transparent")) document.body.classList.add("transparent");
+
+const countEl = document.getElementById("count");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let current = null;
+let cells = [];
+
+function makeCell(ch) {
+  const el = document.createElement("div");
+  el.className = "cell" + (/\d/.test(ch) ? "" : " sep");
+  const s = document.createElement("span");
+  s.textContent = ch;
+  el.appendChild(s);
+  return { el, ch };
+}
+
+function roll(cellEl, newCh, dir, delay) {
+  const old = cellEl.lastElementChild;
+  const neu = document.createElement("span");
+  neu.textContent = newCh;
+  cellEl.appendChild(neu);
+  const opts = { duration: 550, easing: "cubic-bezier(.2,.8,.2,1)", fill: "both", delay };
+  const from = dir > 0 ? "100%" : "-100%";
+  const to = dir > 0 ? "-100%" : "100%";
+  neu.animate([{ transform: `translateY(${from})` }, { transform: "translateY(0)" }], opts);
+  old.animate([{ transform: "translateY(0)" }, { transform: `translateY(${to})` }], opts)
+     .onfinish = () => old.remove();
+}
+
+function render(n) {
+  const chars = n.toLocaleString("en-US").split("");
+  if (current === null || cells.length !== chars.length) {
+    countEl.innerHTML = "";
+    cells = chars.map(c => { const cell = makeCell(c); countEl.appendChild(cell.el); return cell; });
+    current = n;
+    return;
   }
+  const dir = n > current ? 1 : -1;
+  chars.forEach((c, i) => {
+    if (cells[i].ch === c) return;
+    cells[i].ch = c;
+    if (reduce) cells[i].el.firstChild.textContent = c;
+    else roll(cells[i].el, c, dir, (chars.length - 1 - i) * 25);
+  });
+  current = n;
+}
 
-  update();
-  setInterval(update, REFRESH_MS);
+async function fetchViewers() {
+  const r = await fetch("https://gql.twitch.tv/gql", {
+    method: "POST",
+    headers: { "Client-ID": "kimne78kd3th2uywf6aqk4alq7p9dm" },
+    body: JSON.stringify({ query: `query{user(login:"${CHANNEL}"){stream{viewersCount}}}` })
+  });
+  const j = await r.json();
+  return j.data.user?.stream?.viewersCount ?? 0;
+}
+
+let busy = false;
+async function tick() {
+  if (busy) return;
+  busy = true;
+  try {
+    const n = await fetchViewers();
+    if (n !== current) render(n);
+  } catch (e) { /* keep showing the last number */ }
+  busy = false;
+}
+
+render(0);
+tick();
+setInterval(tick, REFRESH_MS);
 </script>
 </body>
 </html>
